@@ -1,0 +1,860 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<!-- Playables SDK -->
+<script>// Playables SDK v1.0.0
+// Game lifecycle bridge: rAF-based game-ready detection + event communication
+(function() {
+  'use strict';
+
+  // Idempotency: skip if already initialized (e.g., server-side injection
+  // followed by client-side inject-javascript via the Bloks webview component).
+  if (window.playablesSDK) return;
+
+  var HANDLER_NAME = 'playablesGameEventHandler';
+  var ANDROID_BRIDGE_NAME = '_MetaPlayablesBridge';
+  var RAF_FRAME_THRESHOLD = 3;
+
+  var gameReadySent = false;
+  var firstInteractionSent = false;
+  var errorSent = false;
+  var frameCount = 0;
+  var originalRAF = window.requestAnimationFrame;
+
+  // --- Transport Layer ---
+
+  function hasIOSBridge() {
+    return !!(window.webkit &&
+              window.webkit.messageHandlers &&
+              window.webkit.messageHandlers[HANDLER_NAME]);
+  }
+
+  function hasAndroidBridge() {
+    return !!(window[ANDROID_BRIDGE_NAME] &&
+              typeof window[ANDROID_BRIDGE_NAME].postEvent === 'function');
+  }
+
+  function isInIframe() {
+    return !!(window.parent && window.parent !== window);
+  }
+
+  function sendEvent(eventName, payload) {
+    var message = {
+      type: eventName,
+      payload: payload || {},
+      timestamp: Date.now()
+    };
+
+    if (hasIOSBridge()) {
+      try {
+        window.webkit.messageHandlers[HANDLER_NAME].postMessage(message);
+      } catch (e) { /* ignore */ }
+      return;
+    }
+
+    if (hasAndroidBridge()) {
+    try {
+      var p = payload || {};
+      p.__secureToken = window.__fbAndroidBridgeAuthToken || '';
+      p.timestamp = message.timestamp;
+      window[ANDROID_BRIDGE_NAME].postEvent(
+        eventName,
+        JSON.stringify(p)
+      );
+    } catch (e) { /* ignore */ }
+    return;
+  }
+
+    if (isInIframe()) {
+      try {
+        window.parent.postMessage(message, '*');
+      } catch (e) { /* ignore */ }
+      return;
+    }
+  }
+
+  // --- rAF Game-Ready Detection ---
+
+  function onFrame() {
+    if (gameReadySent) return;
+
+    frameCount++;
+    if (frameCount >= RAF_FRAME_THRESHOLD) {
+      gameReadySent = true;
+      sendEvent('game_ready', {
+        frame_count: frameCount,
+        detected_at: Date.now()
+      });
+      return;
+    }
+
+    originalRAF.call(window, onFrame);
+  }
+
+  if (originalRAF) {
+    window.requestAnimationFrame = function(callback) {
+      if (!gameReadySent) {
+        return originalRAF.call(window, function(timestamp) {
+          frameCount++;
+          if (frameCount >= RAF_FRAME_THRESHOLD && !gameReadySent) {
+            gameReadySent = true;
+            sendEvent('game_ready', {
+              frame_count: frameCount,
+              detected_at: Date.now()
+            });
+          }
+          callback(timestamp);
+        });
+      }
+      return originalRAF.call(window, callback);
+    };
+  }
+
+  // --- First User Interaction Detection ---
+
+  function setupFirstInteractionDetection() {
+    var events = ['touchstart', 'mousedown', 'keydown'];
+
+    function onFirstInteraction() {
+      if (firstInteractionSent) return;
+      firstInteractionSent = true;
+      sendEvent('user_interaction_start', null);
+
+      for (var i = 0; i < events.length; i++) {
+        document.removeEventListener(events[i], onFirstInteraction, true);
+      }
+    }
+
+    for (var i = 0; i < events.length; i++) {
+      document.addEventListener(events[i], onFirstInteraction, true);
+    }
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', setupFirstInteractionDetection);
+  } else {
+    setupFirstInteractionDetection();
+  }
+
+  // --- Auto Error Capture ---
+
+  window.addEventListener('error', function(event) {
+    if (errorSent) return;
+    errorSent = true;
+    sendEvent('error', {
+      message: event.message || 'Unknown error',
+      source: event.filename || '',
+      lineno: event.lineno || 0,
+      colno: event.colno || 0,
+      auto_captured: true
+    });
+  });
+
+  window.addEventListener('unhandledrejection', function(event) {
+    if (errorSent) return;
+    errorSent = true;
+    var reason = event.reason;
+    sendEvent('error', {
+      message: (reason instanceof Error) ? reason.message : String(reason),
+      type: 'unhandled_promise_rejection',
+      auto_captured: true
+    });
+  });
+
+  // --- Public API ---
+
+  window.playablesSDK = {
+    complete: function(score) {
+      sendEvent('game_ended', {
+        score: score,
+        completed: true
+      });
+    },
+
+    error: function(message) {
+      if (errorSent) return;
+      errorSent = true;
+      sendEvent('error', {
+        message: message || 'Unknown error',
+        auto_captured: false
+      });
+    },
+
+    sendEvent: function(eventName, payload) {
+      if (!eventName || typeof eventName !== 'string') return;
+      sendEvent(eventName, payload);
+    }
+  };
+
+  // Kick off rAF detection in case no game code calls rAF immediately
+  if (originalRAF) {
+    originalRAF.call(window, onFrame);
+  }
+})();</script>
+<!-- PLAYABLE_TOUCH_PATCH_V1 --><script>
+(function() {
+  if (window.__playableTouchPatchInstalled) return;
+  window.__playableTouchPatchInstalled = true;
+  var origAdd = EventTarget.prototype.addEventListener;
+  var blockedTypes = { touchstart: 1, touchmove: 1, wheel: 1 };
+  EventTarget.prototype.addEventListener = function(type, listener, options) {
+    if (blockedTypes[type]) {
+      if (options === undefined || options === null) {
+        options = { passive: true };
+      } else if (typeof options === 'boolean') {
+        options = { capture: options, passive: true };
+      } else {
+        options = Object.assign({}, options, { passive: true });
+      }
+    }
+    return origAdd.call(this, type, listener, options);
+  };
+})();
+</script><script>window.Intl=window.Intl||{};Intl.t=function(s){return(Intl._locale&&Intl._locale[s])||s;};</script>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Kairo SmartWatch - Tecnologia e Estilo no seu Pulso</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+    * {
+        font-family: 'Inter', sans-serif;
+        scroll-behavior: smooth;
+    }
+    
+    .gradient-text {
+        background: linear-gradient(135deg, #000000 0%, #404040 100%);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+        background-clip: text;
+    }
+    
+    .btn-hover {
+        transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    }
+    
+    .btn-hover:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 12px 24px rgba(0, 0, 0, 0.15);
+    }
+    
+    .card-hover {
+        transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+    }
+    
+    .card-hover:hover {
+        transform: translateY(-8px);
+        box-shadow: 0 20px 40px rgba(0, 0, 0, 0.08);
+    }
+    
+    .fade-in {
+        animation: fadeIn 0.8s ease-in;
+    }
+    
+    @keyframes fadeIn {
+        from { opacity: 0; transform: translateY(20px); }
+        to { opacity: 1; transform: translateY(0); }
+    }
+    
+    .pulse-whatsapp {
+        animation: pulse 2s infinite;
+    }
+    
+    @keyframes pulse {
+        0%, 100% { box-shadow: 0 0 0 0 rgba(37, 211, 102, 0.7); }
+        50% { box-shadow: 0 0 0 10px rgba(37, 211, 102, 0); }
+    }
+</style>
+</head>
+<body class="bg-white text-black antialiased">
+
+<!-- Header -->
+<header class="fixed w-full top-0 bg-white/95 backdrop-blur-md z-50 border-b border-gray-100">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        <div class="flex justify-between items-center h-16 md:h-20">
+            <div class="flex items-center">
+                <h1 class="text-2xl md:text-3xl font-extrabold tracking-tight">
+                    KAIRO<span class="text-gray-400">.</span>
+                </h1>
+            </div>
+            <nav class="hidden md:flex items-center space-x-8">
+                <a href="#produtos" class="text-sm font-medium hover:text-gray-600 transition">Produtos</a>
+                <a href="#beneficios" class="text-sm font-medium hover:text-gray-600 transition">Benefícios</a>
+                <a href="#depoimentos" class="text-sm font-medium hover:text-gray-600 transition">Depoimentos</a>
+                <a href="#faq" class="text-sm font-medium hover:text-gray-600 transition">FAQ</a>
+            </nav>
+            <a href="https://wa.me/55939112598?text=Ol%C3%A1%2C%20vim%20pelo%20site%20Kairo%20e%20quero%20saber%20mais%20sobre%20os%20SmartWatches" 
+               target="_blank"
+               class="bg-black text-white px-5 py-2.5 rounded-full text-sm font-semibold btn-hover flex items-center gap-2">
+                <i class="fab fa-whatsapp text-lg"></i>
+                <span class="hidden sm:inline">Fale Conosco</span>
+            </a>
+        </div>
+    </div>
+</header>
+
+<!-- Hero Section -->
+<section class="pt-28 md:pt-36 pb-16 md:pb-24 px-4 sm:px-6 lg:px-8">
+    <div class="max-w-7xl mx-auto">
+        <div class="grid md:grid-cols-2 gap-12 items-center">
+            <div class="fade-in">
+                <div class="inline-block bg-gray-100 px-4 py-1.5 rounded-full mb-6">
+                    <span class="text-xs font-semibold text-gray-700">+10.000 CLIENTES SATISFEITOS</span>
+                </div>
+                <h2 class="text-4xl md:text-5xl lg:text-6xl font-extrabold leading-tight mb-6">
+                    Tecnologia de <span class="gradient-text">Ponta</span> no Seu Pulso
+                </h2>
+                <p class="text-lg text-gray-600 mb-8 leading-relaxed">
+                    Descubra a linha Kairo de SmartWatches. Design premium, bateria de longa duração e todas as funções que você precisa para um dia a dia mais conectado.
+                </p>
+                <div class="flex flex-col sm:flex-row gap-4">
+                    <a href="https://wa.me/55939112598?text=Ol%C3%A1%2C%20quero%20comprar%20um%20Kairo%20SmartWatch%20agora!" 
+                       target="_blank"
+                       class="bg-black text-white px-8 py-4 rounded-full text-base font-bold btn-hover flex items-center justify-center gap-3 pulse-whatsapp">
+                        <i class="fab fa-whatsapp text-xl"></i>
+                        Comprar no WhatsApp
+                    </a>
+                    <a href="#produtos" 
+                       class="border-2 border-black text-black px-8 py-4 rounded-full text-base font-bold btn-hover flex items-center justify-center gap-2">
+                        Ver Modelos
+                        <i class="fas fa-arrow-down text-sm"></i>
+                    </a>
+                </div>
+                <div class="flex items-center gap-6 mt-10">
+                    <div class="flex -space-x-3">
+                        <img src="https://i.pravatar.cc/40?img=1" class="w-10 h-10 rounded-full border-2 border-white" alt="Cliente">
+                        <img src="https://i.pravatar.cc/40?img=5" class="w-10 h-10 rounded-full border-2 border-white" alt="Cliente">
+                        <img src="https://i.pravatar.cc/40?img=8" class="w-10 h-10 rounded-full border-2 border-white" alt="Cliente">
+                    </div>
+                    <div>
+                        <div class="flex text-yellow-400 text-sm">
+                            <i class="fas fa-star"></i>
+                            <i class="fas fa-star"></i>
+                            <i class="fas fa-star"></i>
+                            <i class="fas fa-star"></i>
+                            <i class="fas fa-star"></i>
+                        </div>
+                        <p class="text-xs text-gray-600 font-medium">4.9/5 de 2.340 avaliações</p>
+                    </div>
+                </div>
+            </div>
+            <div class="relative">
+                <div class="absolute inset-0 bg-gradient-to-br from-gray-100 to-gray-50 rounded-3xl transform rotate-3"></div>
+                <img src="https://images.unsplash.com/photo-1579586337278-3befd40fd17a?w=800&auto=format&fit=crop" 
+                     alt="Kairo SmartWatch Hero" 
+                     class="relative rounded-3xl shadow-2xl w-full h-auto object-cover">
+                <div class="absolute -bottom-6 -left-6 bg-white p-4 rounded-2xl shadow-xl hidden md:block">
+                    <div class="flex items-center gap-3">
+                        <div class="bg-green-100 p-3 rounded-full">
+                            <i class="fas fa-bolt text-green-600"></i>
+                        </div>
+                        <div>
+                            <p class="text-xs text-gray-500">Bateria</p>
+                            <p class="text-sm font-bold">Até 7 dias</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- Benefícios -->
+<section id="beneficios" class="py-16 bg-gray-50">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-8">
+            <div class="text-center p-6">
+                <div class="bg-black text-white w-14 h-14 rounded-2xl flex items-center justify-center mx-auto mb-4">
+                    <i class="fas fa-truck-fast text-xl"></i>
+                </div>
+                <h3 class="text-lg font-bold mb-2">Frete Grátis</h3>
+                <p class="text-gray-600 text-sm">Para todo Brasil em compras acima de R$ 199</p>
+            </div>
+            <div class="text-center p-6">
+                <div class="bg-black text-white w-14 h-14 rounded-2xl flex items-center justify-center mx-auto mb-4">
+                    <i class="fas fa-shield-halved text-xl"></i>
+                </div>
+                <h3 class="text-lg font-bold mb-2">Garantia 1 Ano</h3>
+                <p class="text-gray-600 text-sm">Cobertura total contra defeitos de fábrica</p>
+            </div>
+            <div class="text-center p-6">
+                <div class="bg-black text-white w-14 h-14 rounded-2xl flex items-center justify-center mx-auto mb-4">
+                    <i class="fas fa-lock text-xl"></i>
+                </div>
+                <h3 class="text-lg font-bold mb-2">Pagamento Seguro</h3>
+                <p class="text-gray-600 text-sm">Pix, Cartão em até 12x ou Boleto bancário</p>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- Produtos -->
+<section id="produtos" class="py-20 px-4 sm:px-6 lg:px-8">
+    <div class="max-w-7xl mx-auto">
+        <div class="text-center mb-16">
+            <h2 class="text-3xl md:text-5xl font-extrabold mb-4">Escolha seu Kairo</h2>
+            <p class="text-gray-600 text-lg max-w-2xl mx-auto">6 modelos exclusivos para combinar com seu estilo e necessidade</p>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8" id="productsGrid">
+            <!-- Produto 1 -->
+            <div class="bg-white border border-gray-100 rounded-3xl overflow-hidden card-hover">
+                <div class="bg-gray-50 p-8">
+                    <img src="https://images.unsplash.com/photo-1617043786394-f977fa12eddf?w=600&auto=format&fit=crop" 
+                         alt="Kairo Sport" 
+                         class="w-full h-64 object-contain">
+                </div>
+                <div class="p-6">
+                    <div class="flex items-center justify-between mb-2">
+                        <h3 class="text-xl font-bold">Kairo Sport</h3>
+                        <span class="bg-green-100 text-green-700 text-xs font-bold px-3 py-1 rounded-full">MAIS VENDIDO</span>
+                    </div>
+                    <p class="text-3xl font-extrabold mb-4">R$ 299<span class="text-sm text-gray-500 font-normal">,90</span></p>
+                    <ul class="space-y-2 mb-6">
+                        <li class="flex items-center gap-2 text-sm text-gray-700">
+                            <i class="fas fa-check text-green-600 text-xs"></i>
+                            Tela AMOLED 1.7"
+                        </li>
+                        <li class="flex items-center gap-2 text-sm text-gray-700">
+                            <i class="fas fa-check text-green-600 text-xs"></i>
+                            +100 Modos Esportivos
+                        </li>
+                        <li class="flex items-center gap-2 text-sm text-gray-700">
+                            <i class="fas fa-check text-green-600 text-xs"></i>
+                            Resistência IP68
+                        </li>
+                    </ul>
+                    <a href="https://wa.me/55939112598?text=Ol%C3%A1%2C%20quero%20comprar%20o%20Kairo%20Sport%20por%20R%24%20299,90" 
+                       target="_blank"
+                       class="w-full bg-black text-white py-3.5 rounded-xl font-bold btn-hover flex items-center justify-center gap-2">
+                        <i class="fab fa-whatsapp"></i>
+                        Comprar Agora
+                    </a>
+                </div>
+            </div>
+
+            <!-- Produto 2 -->
+            <div class="bg-white border border-gray-100 rounded-3xl overflow-hidden card-hover">
+                <div class="bg-gray-50 p-8">
+                    <img src="https://images.unsplash.com/photo-1558126319-c9feecbf57ee?w=600&auto=format&fit=crop" 
+                         alt="Kairo Elegance" 
+                         class="w-full h-64 object-contain">
+                </div>
+                <div class="p-6">
+                    <h3 class="text-xl font-bold mb-2">Kairo Elegance</h3>
+                    <p class="text-3xl font-extrabold mb-4">R$ 399<span class="text-sm text-gray-500 font-normal">,90</span></p>
+                    <ul class="space-y-2 mb-6">
+                        <li class="flex items-center gap-2 text-sm text-gray-700">
+                            <i class="fas fa-check text-green-600 text-xs"></i>
+                            Design em Aço Inox
+                        </li>
+                        <li class="flex items-center gap-2 text-sm text-gray-700">
+                            <i class="fas fa-check text-green-600 text-xs"></i>
+                            Atende Ligações
+                        </li>
+                        <li class="flex items-center gap-2 text-sm text-gray-700">
+                            <i class="fas fa-check text-green-600 text-xs"></i>
+                            Monitor Cardíaco 24h
+                        </li>
+                    </ul>
+                    <a href="https://wa.me/55939112598?text=Ol%C3%A1%2C%20quero%20comprar%20o%20Kairo%20Elegance%20por%20R%24%20399,90" 
+                       target="_blank"
+                       class="w-full bg-black text-white py-3.5 rounded-xl font-bold btn-hover flex items-center justify-center gap-2">
+                        <i class="fab fa-whatsapp"></i>
+                        Comprar Agora
+                    </a>
+                </div>
+            </div>
+
+            <!-- Produto 3 -->
+            <div class="bg-white border border-gray-100 rounded-3xl overflow-hidden card-hover">
+                <div class="bg-gray-50 p-8">
+                    <img src="https://images.unsplash.com/photo-1508685096489-7aacd43bd3b1?w=600&auto=format&fit=crop" 
+                         alt="Kairo Pro Max" 
+                         class="w-full h-64 object-contain">
+                </div>
+                <div class="p-6">
+                    <div class="flex items-center justify-between mb-2">
+                        <h3 class="text-xl font-bold">Kairo Pro Max</h3>
+                        <span class="bg-blue-100 text-blue-700 text-xs font-bold px-3 py-1 rounded-full">PREMIUM</span>
+                    </div>
+                    <p class="text-3xl font-extrabold mb-4">R$ 499<span class="text-sm text-gray-500 font-normal">,90</span></p>
+                    <ul class="space-y-2 mb-6">
+                        <li class="flex items-center gap-2 text-sm text-gray-700">
+                            <i class="fas fa-check text-green-600 text-xs"></i>
+                            GPS Integrado
+                        </li>
+                        <li class="flex items-center gap-2 text-sm text-gray-700">
+                            <i class="fas fa-check text-green-600 text-xs"></i>
+                            Tela Always On Display
+                        </li>
+                        <li class="flex items-center gap-2 text-sm text-gray-700">
+                            <i class="fas fa-check text-green-600 text-xs"></i>
+                            Bateria 14 dias
+                        </li>
+                    </ul>
+                    <a href="https://wa.me/55939112598?text=Ol%C3%A1%2C%20quero%20comprar%20o%20Kairo%20Pro%20Max%20por%20R%24%20499,90" 
+                       target="_blank"
+                       class="w-full bg-black text-white py-3.5 rounded-xl font-bold btn-hover flex items-center justify-center gap-2">
+                        <i class="fab fa-whatsapp"></i>
+                        Comprar Agora
+                    </a>
+                </div>
+            </div>
+
+            <!-- Produto 4 -->
+            <div class="bg-white border border-gray-100 rounded-3xl overflow-hidden card-hover">
+                <div class="bg-gray-50 p-8">
+                    <img src="https://images.unsplash.com/photo-1522312346375-d1a52e2b99b3?w=600&auto=format&fit=crop" 
+                         alt="Kairo Fit" 
+                         class="w-full h-64 object-contain">
+                </div>
+                <div class="p-6">
+                    <h3 class="text-xl font-bold mb-2">Kairo Fit</h3>
+                    <p class="text-3xl font-extrabold mb-4">R$ 249<span class="text-sm text-gray-500 font-normal">,90</span></p>
+                    <ul class="space-y-2 mb-6">
+                        <li class="flex items-center gap-2 text-sm text-gray-700">
+                            <i class="fas fa-check text-green-600 text-xs"></i>
+                            Ultra Leve 28g
+                        </li>
+                        <li class="flex items-center gap-2 text-sm text-gray-700">
+                            <i class="fas fa-check text-green-600 text-xs"></i>
+                            Oxímetro SpO2
+                        </li>
+                        <li class="flex items-center gap-2 text-sm text-gray-700">
+                            <i class="fas fa-check text-green-600 text-xs"></i>
+                            Monitor de Sono
+                        </li>
+                    </ul>
+                    <a href="https://wa.me/55939112598?text=Ol%C3%A1%2C%20quero%20comprar%20o%20Kairo%20Fit%20por%20R%24%20249,90" 
+                       target="_blank"
+                       class="w-full bg-black text-white py-3.5 rounded-xl font-bold btn-hover flex items-center justify-center gap-2">
+                        <i class="fab fa-whatsapp"></i>
+                        Comprar Agora
+                    </a>
+                </div>
+            </div>
+
+            <!-- Produto 5 -->
+            <div class="bg-white border border-gray-100 rounded-3xl overflow-hidden card-hover">
+                <div class="bg-gray-50 p-8">
+                    <img src="https://images.unsplash.com/photo-1434494817513-95a30ae76207?w=600&auto=format&fit=crop" 
+                         alt="Kairo Classic" 
+                         class="w-full h-64 object-contain">
+                </div>
+                <div class="p-6">
+                    <h3 class="text-xl font-bold mb-2">Kairo Classic</h3>
+                    <p class="text-3xl font-extrabold mb-4">R$ 349<span class="text-sm text-gray-500 font-normal">,90</span></p>
+                    <ul class="space-y-2 mb-6">
+                        <li class="flex items-center gap-2 text-sm text-gray-700">
+                            <i class="fas fa-check text-green-600 text-xs"></i>
+                            Pulseira de Couro
+                        </li>
+                        <li class="flex items-center gap-2 text-sm text-gray-700">
+                            <i class="fas fa-check text-green-600 text-xs"></i>
+                            Notificações Inteligentes
+                        </li>
+                        <li class="flex items-center gap-2 text-sm text-gray-700">
+                            <i class="fas fa-check text-green-600 text-xs"></i>
+                            Controle de Música
+                        </li>
+                    </ul>
+                    <a href="https://wa.me/55939112598?text=Ol%C3%A1%2C%20quero%20comprar%20o%20Kairo%20Classic%20por%20R%24%20349,90" 
+                       target="_blank"
+                       class="w-full bg-black text-white py-3.5 rounded-xl font-bold btn-hover flex items-center justify-center gap-2">
+                        <i class="fab fa-whatsapp"></i>
+                        Comprar Agora
+                    </a>
+                </div>
+            </div>
+
+            <!-- Produto 6 -->
+            <div class="bg-white border border-gray-100 rounded-3xl overflow-hidden card-hover">
+                <div class="bg-gray-50 p-8">
+                    <img src="https://images.unsplash.com/photo-1546868871-7041f2a55e12?w=600&auto=format&fit=crop" 
+                         alt="Kairo Ultra" 
+                         class="w-full h-64 object-contain">
+                </div>
+                <div class="p-6">
+                    <div class="flex items-center justify-between mb-2">
+                        <h3 class="text-xl font-bold">Kairo Ultra</h3>
+                        <span class="bg-red-100 text-red-700 text-xs font-bold px-3 py-1 rounded-full">LANÇAMENTO</span>
+                    </div>
+                    <p class="text-3xl font-extrabold mb-4">R$ 599<span class="text-sm text-gray-500 font-normal">,90</span></p>
+                    <ul class="space-y-2 mb-6">
+                        <li class="flex items-center gap-2 text-sm text-gray-700">
+                            <i class="fas fa-check text-green-600 text-xs"></i>
+                            Tela Retina 2.1"
+                        </li>
+                        <li class="flex items-center gap-2 text-sm text-gray-700">
+                            <i class="fas fa-check text-green-600 text-xs"></i>
+                            Carregamento Rápido
+                        </li>
+                        <li class="flex items-center gap-2 text-sm text-gray-700">
+                            <i class="fas fa-check text-green-600 text-xs"></i>
+                            NFC para Pagamentos
+                        </li>
+                    </ul>
+                    <a href="https://wa.me/55939112598?text=Ol%C3%A1%2C%20quero%20comprar%20o%20Kairo%20Ultra%20por%20R%24%20599,90" 
+                       target="_blank"
+                       class="w-full bg-black text-white py-3.5 rounded-xl font-bold btn-hover flex items-center justify-center gap-2">
+                        <i class="fab fa-whatsapp"></i>
+                        Comprar Agora
+                    </a>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- Depoimentos -->
+<section id="depoimentos" class="py-20 bg-gray-50 px-4 sm:px-6 lg:px-8">
+    <div class="max-w-7xl mx-auto">
+        <div class="text-center mb-16">
+            <h2 class="text-3xl md:text-5xl font-extrabold mb-4">Quem Usa, Aprova</h2>
+            <p class="text-gray-600 text-lg">Veja o que nossos clientes dizem sobre os Kairo SmartWatches</p>
+        </div>
+        
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-8">
+            <div class="bg-white p-8 rounded-3xl border border-gray-100">
+                <div class="flex text-yellow-400 text-sm mb-4">
+                    <i class="fas fa-star"></i>
+                    <i class="fas fa-star"></i>
+                    <i class="fas fa-star"></i>
+                    <i class="fas fa-star"></i>
+                    <i class="fas fa-star"></i>
+                </div>
+                <p class="text-gray-700 mb-6 leading-relaxed">"Comprei o Kairo Sport e estou viciada! A bateria dura muito e uso na academia todos os dias. Atendimento pelo WhatsApp foi super rápido."</p>
+                <div class="flex items-center gap-3">
+                    <img src="https://i.pravatar.cc/50?img=47" class="w-12 h-12 rounded-full" alt="Juliana">
+                    <div>
+                        <p class="font-bold text-sm">Juliana M.</p>
+                        <p class="text-xs text-gray-500">São Paulo, SP</p>
+                    </div>
+                </div>
+            </div>
+
+            <div class="bg-white p-8 rounded-3xl border border-gray-100">
+                <div class="flex text-yellow-400 text-sm mb-4">
+                    <i class="fas fa-star"></i>
+                    <i class="fas fa-star"></i>
+                    <i class="fas fa-star"></i>
+                    <i class="fas fa-star"></i>
+                    <i class="fas fa-star"></i>
+                </div>
+                <p class="text-gray-700 mb-6 leading-relaxed">"O Kairo Elegance é lindo demais! Uso para trabalhar e receber ligações. Todo mundo pergunta onde comprei. Entrega foi em 4 dias."</p>
+                <div class="flex items-center gap-3">
+                    <img src="https://i.pravatar.cc/50?img=12" class="w-12 h-12 rounded-full" alt="Carlos">
+                    <div>
+                        <p class="font-bold text-sm">Carlos R.</p>
+                        <p class="text-xs text-gray-500">Rio de Janeiro, RJ</p>
+                    </div>
+                </div>
+            </div>
+
+            <div class="bg-white p-8 rounded-3xl border border-gray-100">
+                <div class="flex text-yellow-400 text-sm mb-4">
+                    <i class="fas fa-star"></i>
+                    <i class="fas fa-star"></i>
+                    <i class="fas fa-star"></i>
+                    <i class="fas fa-star"></i>
+                    <i class="fas fa-star"></i>
+                </div>
+                <p class="text-gray-700 mb-6 leading-relaxed">"Melhor custo benefício que achei! O Pro Max tem GPS e uso pra correr. Já é meu segundo Kairo, qualidade top demais!"</p>
+                <div class="flex items-center gap-3">
+                    <img src="https://i.pravatar.cc/50?img=33" class="w-12 h-12 rounded-full" alt="Fernanda">
+                    <div>
+                        <p class="font-bold text-sm">Fernanda L.</p>
+                        <p class="text-xs text-gray-500">Belo Horizonte, MG</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- FAQ -->
+<section id="faq" class="py-20 px-4 sm:px-6 lg:px-8">
+    <div class="max-w-3xl mx-auto">
+        <div class="text-center mb-16">
+            <h2 class="text-3xl md:text-5xl font-extrabold mb-4">Dúvidas Frequentes</h2>
+            <p class="text-gray-600 text-lg">Tudo que você precisa saber antes de comprar</p>
+        </div>
+
+        <div class="space-y-4" id="faqContainer">
+            <div class="bg-white border border-gray-200 rounded-2xl overflow-hidden">
+                <button class="faq-btn w-full text-left p-6 flex justify-between items-center hover:bg-gray-50 transition">
+                    <span class="font-bold text-base">Qual o prazo de entrega?</span>
+                    <i class="fas fa-chevron-down transition-transform duration-300"></i>
+                </button>
+                <div class="faq-content hidden px-6 pb-6 text-gray-600 text-sm leading-relaxed">
+                    Enviamos para todo Brasil. Sul/Sudeste: 3 a 7 dias úteis. Demais regiões: 5 a 12 dias úteis. Todos os pedidos são enviados com código de rastreio.
+                </div>
+            </div>
+
+            <div class="bg-white border border-gray-200 rounded-2xl overflow-hidden">
+                <button class="faq-btn w-full text-left p-6 flex justify-between items-center hover:bg-gray-50 transition">
+                    <span class="font-bold text-base">Quais as formas de pagamento?</span>
+                    <i class="fas fa-chevron-down transition-transform duration-300"></i>
+                </button>
+                <div class="faq-content hidden px-6 pb-6 text-gray-600 text-sm leading-relaxed">
+                    Aceitamos Pix com 5% de desconto, Cartão de Crédito em até 12x, Boleto Bancário e transferênci bancária. Compra 100% segura via WhatsApp.
+                </div>
+            </div>
+
+            <div class="bg-white border border-gray-200 rounded-2xl overflow-hidden">
+                <button class="faq-btn w-full text-left p-6 flex justify-between items-center hover:bg-gray-50 transition">
+                    <span class="font-bold text-base">O smartwatch é a prova d'água?</span>
+                    <i class="fas fa-chevron-down transition-transform duration-300"></i>
+                </button>
+                <div class="faq-content hidden px-6 pb-6 text-gray-600 text-sm leading-relaxed">
+                    Sim! Todos os modelos Kairo possuem certificação IP68, resistentes à água, suor e poeira. Pode usar na chuva, lavar as mãos e exercícios. Não recomendado para mergulho.
+                </div>
+            </div>
+
+            <div class="bg-white border border-gray-200 rounded-2xl overflow-hidden">
+                <button class="faq-btn w-full text-left p-6 flex justify-between items-center hover:bg-gray-50 transition">
+                    <span class="font-bold text-base">Funciona com iPhone e Android?</span>
+                    <i class="fas fa-chevron-down transition-transform duration-300"></i>
+                </button>
+                <div class="faq-content hidden px-6 pb-6 text-gray-600 text-sm leading-relaxed">
+                    Sim! 100% compatível com iOS e Android. Basta baixar nosso app gratuito na App Store ou Play Store para sincronizar todas as funções.
+                </div>
+            </div>
+
+            <div class="bg-white border border-gray-200 rounded-2xl overflow-hidden">
+                <button class="faq-btn w-full text-left p-6 flex justify-between items-center hover:bg-gray-50 transition">
+                    <span class="font-bold text-base">Como funciona a garantia?</span>
+                    <i class="fas fa-chevron-down transition-transform duration-300"></i>
+                </button>
+                <div class="faq-content hidden px-6 pb-6 text-gray-600 text-sm leading-relaxed">
+                    Todos os produtos têm 1 ano de garantia contra defeitos de fabricação. Em caso de problema, entre em contato pelo WhatsApp e resolveremos em até 7 dias úteis.
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- CTA Final -->
+<section class="py-20 bg-black text-white px-4 sm:px-6 lg:px-8">
+    <div class="max-w-4xl mx-auto text-center">
+        <h2 class="text-3xl md:text-5xl font-extrabold mb-6">Pronto para ter seu Kairo?</h2>
+        <p class="text-gray-300 text-lg mb-8 max-w-2xl mx-auto">Junte-se a mais de 10.000 clientes satisfeitos. Fale agora com um especialista no WhatsApp e garanta o seu com desconto exclusivo.</p>
+        <a href="https://wa.me/55939112598?text=Ol%C3%A1%2C%20vim%20do%20site%20e%20quero%20comprar%20um%20Kairo%20SmartWatch%20com%20desconto%20do%20Instagram!" 
+           target="_blank"
+           class="inline-flex items-center gap-3 bg-white text-black px-10 py-5 rounded-full text-lg font-bold btn-hover pulse-whatsapp">
+            <i class="fab fa-whatsapp text-2xl"></i>
+            Chamar no WhatsApp
+        </a>
+        <p class="text-gray-400 text-xs mt-6">Atendimento Seg a Sex, 9h às 18h</p>
+    </div>
+</section>
+
+<!-- Footer -->
+<footer class="bg-gray-50 border-t border-gray-100 py-12 px-4 sm:px-6 lg:px-8">
+    <div class="max-w-7xl mx-auto">
+        <div class="grid grid-cols-1 md:grid-cols-4 gap-8 mb-8">
+            <div class="col-span-1 md:col-span-2">
+                <h3 class="text-2xl font-extrabold mb-4">KAIRO<span class="text-gray-400">.</span></h3>
+                <p class="text-gray-600 text-sm mb-6 max-w-md">Tecnologia e design premium em smartwatches para um dia a dia mais conectado e saudável.</p>
+                <div class="flex gap-4">
+                    <a href="https://instagram.com" target="_blank" class="bg-black text-white w-10 h-10 rounded-full flex items-center justify-center hover:bg-gray-800 transition">
+                        <i class="fab fa-instagram"></i>
+                    </a>
+                    <a href="https://wa.me/55939112598" target="_blank" class="bg-black text-white w-10 h-10 rounded-full flex items-center justify-center hover:bg-gray-800 transition">
+                        <i class="fab fa-whatsapp"></i>
+                    </a>
+                </div>
+            <div>
+                <h4 class="font-bold mb-4 text-sm">Links Úteis</h4>
+                <ul class="space-y-2 text-sm text-gray-600">
+                    <li><a href="#produtos" class="hover:text-black transition">Produtos</a></li>
+                    <li><a href="#beneficios" class="hover:text-black transition">Benefícios</a></li>
+                    <li><a href="#depoimentos" class="hover:text-black transition">Depoimentos</a></li>
+                    <li><a href="#faq" class="hover:text-black transition">FAQ</a></li>
+                </ul>
+            </div>
+            <div>
+                <h4 class="font-bold mb-4 text-sm">Contato</h4>
+                <ul class="space-y-2 text-sm text-gray-600">
+                    <li class="flex items-center gap-2">
+                        <i class="fab fa-whatsapp"></i>
+                        (93) 9112-598
+                    </li>
+                    <li class="flex items-center gap-2">
+                        <i class="far fa-envelope"></i>
+                        contato@kairo.com.br
+                    </li>
+                    <li class="flex items-center gap-2">
+                        <i class="far fa-clock"></i>
+                        Seg-Sex: 9h às 18h
+                    </li>
+                </ul>
+            </div>
+        </div>
+        <div class="border-t border-gray-200 pt-8 text-center text-xs text-gray-500">
+            <p>&copy; 2024 Kairo SmartWatch. Todos os direitos reservados. CNPJ: 00.000.000/0001-00</p>
+        </div>
+    </div>
+</footer>
+
+<!-- Botão Flutuante WhatsApp -->
+<a href="https://wa.me/55939112598?text=Ol%C3%A1%2C%20vim%20do%20site%20Kairo%20e%20tenho%20interesse%20nos%20SmartWatches" 
+   target="_blank"
+   class="fixed bottom-6 right-6 bg-green-500 text-white w-14 h-14 rounded-full flex items-center justify-center shadow-lg hover:bg-green-600 transition z-50 pulse-whatsapp">
+    <i class="fab fa-whatsapp text-3xl"></i>
+</a>
+
+<script>
+    // FAQ Accordion
+    const faqBtns = document.querySelectorAll('.faq-btn');
+    faqBtns.forEach(btn => {
+        btn.addEventListener('click', () => {
+            const content = btn.nextElementSibling;
+            const icon = btn.querySelector('i');
+            
+            // Close all others
+            document.querySelectorAll('.faq-content').forEach(item => {
+                if (item !== content) {
+                    item.classList.add('hidden');
+                    item.previousElementSibling.querySelector('i').classList.remove('rotate-180');
+                }
+            });
+            
+            // Toggle current
+            content.classList.toggle('hidden');
+            icon.classList.toggle('rotate-180');
+        });
+    });
+
+    // Smooth scroll for anchor links
+    document.querySelectorAll('a[href^="#"]').forEach(anchor => {
+        anchor.addEventListener('click', function (e) {
+            e.preventDefault();
+            const target = document.querySelector(this.getAttribute('href'));
+            if (target) {
+                const headerOffset = 80;
+                const elementPosition = target.getBoundingClientRect().top;
+                const offsetPosition = elementPosition + window.pageYOffset - headerOffset;
+                window.scrollTo({
+                    top: offsetPosition,
+                    behavior: 'smooth'
+                });
+            }
+        });
+    });
+
+    // Header shadow on scroll
+    window.addEventListener('scroll', () => {
+        const header = document.querySelector('header');
+        if (window.scrollY > 10) {
+            header.classList.add('shadow-sm');
+        } else {
+            header.classList.remove('shadow-sm');
+        }
+    });
+</script>
+
+</body>
+</html>
